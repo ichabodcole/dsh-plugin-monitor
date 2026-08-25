@@ -309,6 +309,44 @@ producers, which already `setEncoding('utf8')` — exact for valid sources, and 
 degrades only where the source was already mojibake, which is the right place for
 that fidelity to end.
 
+### Byte budget: acceptance result, 2026-08-25
+
+Run against live channel traffic with `maxEventBytes` set to the schema floor
+(1024) so ordinary messages clip — a real source at a tight budget rather than a
+synthetic monster. Verified: config reached `apply()`; clipping landed on a line
+boundary with every delivered line still parseable; the notice carried real
+figures and the real job id; `job_output` recovery reassembled with the
+delivered head; the read cursor consumed; a single oversized line was cut
+between codepoints and labelled a fragment; and a sub-budget message sent clear
+of other traffic arrived whole and unannotated. One case nobody had written a
+test for also behaved: a fragment-cut followed by a whole under-budget line in
+the same flush, spilled rather than delivered.
+
+**The shipped default has never been exercised.** Everything ran at 1024, so the
+_mechanism_ is proven and the _number_ is not. The exposure is coalesced-flush
+size rather than message size: two messages sent 26ms apart merged into one
+3311-byte flush during the run, so several long messages inside one batch window
+could approach 16 KiB. The free experiment is ambient — watch a monitor in
+ordinary use, and if a clip notice ever appears in normal conversation the
+default is too tight.
+
+**Consumer hazard: recovered content is indistinguishable from delivered
+content.** The recovery route deliberately reproduces text that also travels as
+events, so a payload read inside a `job_output` result looks exactly like one
+that arrived as a notification. During the run a careful reader reported a
+control message as delivered when they had in fact seen it inside a spill
+section; the control had never been delivered at all. This is a property of the
+design rather than a lapse: anything reasoning over both paths needs to track
+which one it read from. Spill blocks carry headers partly for this reason.
+
+**Scope wording is load-bearing.** The clip notice's figures are flush-scoped,
+and a flush may hold several lines. Reported as "first N of M bytes", two
+readers took M for one message's size and concluded the arithmetic was
+inconsistent — the same misreading that grapevine's own `+N chars` hint produced
+in three readers earlier the same day. The notice now leads with line counts and
+says "flush bytes". A scope-ambiguous number gets read as the scope the reader
+expects, however careful they are.
+
 **Install into the profile you boot.** The plugin has to be added to the profile actually being
 launched — the web UI runs the `web` profile — and `dsh --dump-config | grep monitor` is the
 pre-launch check. Installing into the wrong profile presents as the tool simply not existing.
