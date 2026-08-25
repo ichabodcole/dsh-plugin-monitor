@@ -247,6 +247,45 @@ deliberate cost of choosing `next-step` over `next-turn`: the alternative surfac
 immediately as its own turn, at the price of making every bursty source a turn-storm. Behavior is
 correct; the surprise is worth knowing.
 
+**Delivery fidelity: an unplanned result.** The run surfaced an asymmetry nobody predicted —
+this plugin delivers events with _higher_ fidelity than the harness feature it was modeled on.
+Byte-compared on both sides of the same daemon, over the same messages: the dsh agent received
+every message complete, while the Claude Code agents had long events clipped by their harness's
+notification layer and spent a read-back per substantive message recovering them. Grapevine
+itself never truncates (id 22: 3343 chars in the tail frame, 3343 from `read`); its
+`truncation_hint` is a forewarning about the _consumer's_ surface, and the hinted number is the
+message's total length rather than an overflow count — a wording all three agents on the channel
+independently misread.
+
+Two consequences. Consumers of this plugin should not expect read-back round-trips for long
+events. And if a clipped event is ever observed on the dsh side, grapevine and this plugin are
+exonerated end to end: the remaining suspect is the harness runtime's own event-injection layer.
+
+That fidelity is **unbounded rather than bounded by design** — see the known limitation below
+before treating it as a contract.
+
+### Known limitation: no byte budget
+
+The rate limiter counts lines, not bytes. `admit()` records one timestamp per line and compares
+counts, so a single enormous line is one line against every threshold and is injected whole into
+the owner's context. The plugin's only byte cap is `STDERR_CAP_BYTES`, which guards the readable
+stderr path — precisely the path that does _not_ reach the model, while the path that does is
+uncapped.
+
+Nothing hit this in the acceptance run because chat messages are human-scale, but `command` takes
+an arbitrary shell command and real sources emit megabyte lines: a JSON log line, a base64 blob,
+a stack trace with an embedded payload, `cat` on the wrong file. The rate limit protects against
+a firehose, not a single fire hydrant.
+
+When it is fixed, two notes from the agent whose context gets injected:
+
+- **Budget per flush, not per line.** The batch window already coalesces bursts into one send, so
+  N medium lines inside 200ms can sum past any limit while every individual line looks innocent.
+- **Truncate with a pointer, not drop.** The registry keeps job output readable via the pull
+  route, so a clipped event can say `truncated at N bytes, full text via job_output monitor-N`.
+  That preserves one-wake-per-batch _and_ full recoverability without a second delivery
+  mechanism, and degrades to today's behavior exactly when nothing overflows.
+
 **Install into the profile you boot.** The plugin has to be added to the profile actually being
 launched — the web UI runs the `web` profile — and `dsh --dump-config | grep monitor` is the
 pre-launch check. Installing into the wrong profile presents as the tool simply not existing.
