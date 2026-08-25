@@ -9,11 +9,11 @@ description:
 
 # land — the merge step
 
-**Scope: merging.** Review, quality gates and documentation are separate work and still apply —
-this skill assumes they are done, and says so out loud if they are not.
+**Scope: merging.** Review, quality gates and documentation are separate work that still applies.
+If it has not been done, say so before merging rather than merging quietly.
 
-**The policy lives in [`AGENTS.md`](../../../AGENTS.md) § Branch Landing Policy.** This skill
-follows it and does not restate it: two copies of a rule is the drift a single home prevents.
+**Policy: [`AGENTS.md`](../../../AGENTS.md) § Branch Landing Policy.** Follow it; do not restate it
+here.
 
 **§1 is `feature → develop`. §2–5 are `develop → main`.** Separate jobs. You are usually asked for
 one, not both.
@@ -33,8 +33,7 @@ bun run check > /tmp/gate.log 2>&1; echo $?   # must print 0
 > **⚠ Run the gate UNPIPED.** `bun run check | tail` reports **`tail`'s** exit code, which is
 > always `0` — verified here: `sh -c 'exit 7' | tail -5; echo $?` prints `0` in both bash and zsh
 > with `pipefail` off. Redirect to a file and read `$?`. The same applies to any `git checkout` or
-> `git merge` whose success a later `&&` depends on. _Carried from spellbook's `land`, where it
-> produced a false green more than once._
+> `git merge` whose success a later `&&` depends on.
 
 **`bun run build` is not optional here.** `dist/` is gitignored but ships in the npm tarball, and
 profiles install this repo as a link — so whatever `dist/` holds is what a consumer runs. Landing
@@ -42,7 +41,7 @@ source changes without rebuilding ships the previous build.
 
 ## 1 · feature → develop
 
-Policy says named merge, no squash. Compute the facts anyway, because they belong in the report:
+Policy says named merge, no squash. Compute the facts first — they go in the merge body:
 
 ```bash
 git log develop..HEAD --oneline | wc -l                    # commits being landed
@@ -53,12 +52,15 @@ git diff develop..HEAD --stat | tail -1                    # size
 ```bash
 git checkout develop
 git merge --no-ff <branch>
+git push origin develop
 ```
 
 Write the merge body from the branch's commits — not a list of them, but what the branch _did_ and
 anything it left open.
 
 ## 2 · develop → main: the message, written by a FRESH agent
+
+`develop` must be pushed before the PR can see it.
 
 Dispatch a subagent that has not been part of the work. Give it the tree, not the conversation:
 
@@ -67,9 +69,9 @@ Dispatch a subagent that has not been part of the work. Give it the tree, not th
 > the process that produced it. Return the body only.
 
 A fresh reader is the point. An agent that lived through the work writes the story it remembers
-rather than the change that shipped, and quietly assumes context the reader does not have.
+rather than the change that shipped, and assumes context the reader does not have.
 
-## 3 · Claims check — the local rule
+## 3 · Claims check
 
 **The PR body must not claim more than was verified.** Check every claim against what was actually
 run:
@@ -79,9 +81,7 @@ run:
   [`docs/design.md`](../../../docs/design.md) was re-run, or why not.
 - Does it describe a default? Was that default exercised, or only a value chosen for a test?
 
-This section exists because a previous release documented a race it could not reproduce, shipped a
-default no test had ever met, and recorded both as such. Landing is where an unverified claim
-becomes a promise to a stranger.
+Landing is where an unverified claim becomes a promise to a stranger.
 
 ## 4 · Cold-read it
 
@@ -101,11 +101,5 @@ Then stop and hand the human the link. **Do not merge.** Merging `main` is the h
 
 ## Feedback
 
-If a step here was wrong, or the gate passed something it should have caught, fix this file in the
-same branch. Nothing here has been wrong yet — this skill is new — but the unpiped-gate warning
-was carried in from a repo where a piped gate lied more than once, and was re-verified here before
-being repeated.
-
-_No release skill exists because this package has no release automation — publishing is `npm
-publish` by hand, and versions are bumped by hand. If that changes, split the publish steps into
-their own skill rather than growing this one._
+If a step here is wrong, or the gate passes something it should have caught, fix this file in the
+same branch.
