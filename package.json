@@ -11,10 +11,23 @@
   ],
   "scripts": {
     "build": "tsc",
-    "prepare": "tsc",
+    "prepare": "(husky || true) && tsc",
     "watch": "tsc --watch",
-    "check": "biome check src",
-    "format": "biome format --write src"
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check --error-on-warnings .",
+    "lint:fix": "biome check --write --error-on-warnings .",
+    "format": "biome format --write .",
+    "format:md": "prettier --write '**/*.md'",
+    "test": "bun test",
+    "check": "bun run typecheck && biome check --error-on-warnings . && bun run test"
+  },
+  "lint-staged": {
+    "*.{ts,json,jsonc}": [
+      "biome check --error-on-warnings --no-errors-on-unmatched"
+    ],
+    "*.md": [
+      "prettier --check"
+    ]
   },
   "dsh": {
     "bundle": {
@@ -36,6 +49,9 @@
   "devDependencies": {
     "@biomejs/biome": "^2.5.8",
     "@deepseek-ai/dsh-tools": "^0.0.1-rc.1",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.3.0",
+    "prettier": "^3.9.6",
     "typescript": "^5.6.0"
   }
 }
