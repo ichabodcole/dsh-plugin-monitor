@@ -5,7 +5,8 @@ Conventions for agents working in this repo. Policy lives here; procedures live 
 
 ## Branch Landing Policy
 
-- **`feature → develop`: named merge. Do not squash, do not rewrite.** The commit bodies in this
+- **`feature → develop`: named merge — `git merge --no-ff` with a hand-written message. Do not
+  squash, do not rewrite.** The commit bodies in this
   repo carry reasoning that the diffs do not — why delivery targets `next-step` rather than
   `next-turn`, why the terminal path hangs off `close`, which guard is a documented guess rather
   than a proven fix. Squashing discards exactly the content that makes the history worth keeping.
