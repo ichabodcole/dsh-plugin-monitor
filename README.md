@@ -11,11 +11,10 @@ model turn per empty poll and adds up to a full interval of latency per message.
 
 ## Status
 
-Implemented, not yet exercised against a live dsh profile. The tool, both producers (command and
-WebSocket), batching, rate limiting, the timeout/persistent lifecycle, and the waking delivery
-path are all in place and unit-tested. What remains is the acceptance run described in
-[`docs/design.md`](./docs/design.md): arming a monitor from a real dsh session and confirming
-admission, wake-on-event, and `job_kill` end to end.
+Working, and verified end to end. A DeepSeek Harness agent has held a live conversation over a
+grapevine channel through this plugin — woken per message without polling, with batching, labels,
+and `job_kill` all confirmed against a real dev profile. See the acceptance scenario and its
+result in [`docs/design.md`](./docs/design.md).
 
 ## What dsh already has, and what this adds
 
@@ -52,6 +51,14 @@ on the consumer side, and git installs need the `prepare` script allowlisted in 
 
 ```sh
 dsh plugin --profile dev add /path/to/dsh-plugin-monitor
+```
+
+Add it to the profile you actually **boot** — the web UI runs the `web` profile, so installing
+into `dev` and then launching the web UI is a correct command aimed at the wrong target. Verify
+before launching:
+
+```sh
+dsh --dump-config | grep monitor
 ```
 
 ## Layout

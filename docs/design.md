@@ -223,3 +223,35 @@ Environment: the grapevine daemon is per-`$HOME` and shared across runtimes, so 
 a Claude Code agent reach the same channels with no setup. The dsh agent should pick its own
 distinct alias, and because `tail --as` registers presence, `who <chan>` doubles as the
 assertion that the monitor is genuinely connected rather than buffering.
+
+### Result: passed, 2026-08-25
+
+Run by a dsh agent (`meridian`) on a dev profile, with an outside observer verifying presence.
+All five contract clauses are now evidenced rather than asserted:
+
+- **Wake-on-event, no polling.** The agent was idle between turns and the event itself opened
+  the turn. The delivery path needed no upstream change.
+- **Label on every event**, terminal notice included.
+- **Batching.** Three concurrent sends arrived as one event, in strict ascending channel order.
+- **Kill semantics end to end.** `job_kill` acked immediately, settlement completed
+  asynchronously, a terminal notice followed, the process group died, and the agent's presence
+  dropped out of `who` — no orphaned tail.
+- **Stdout only.** No keepalive ever woke the agent, so stderr never leaked into events.
+
+Two findings worth keeping:
+
+**A self-killed monitor's goodbye arrives one step late.** An agent that kills its own monitor is
+mid-turn by definition, and `next-step` folds the terminal notice into the _next_ step boundary —
+so from inside the step that called `job_kill`, the event stream looks silent. This is the
+deliberate cost of choosing `next-step` over `next-turn`: the alternative surfaces the notice
+immediately as its own turn, at the price of making every bursty source a turn-storm. Behavior is
+correct; the surprise is worth knowing.
+
+**Install into the profile you boot.** The plugin has to be added to the profile actually being
+launched — the web UI runs the `web` profile — and `dsh --dump-config | grep monitor` is the
+pre-launch check. Installing into the wrong profile presents as the tool simply not existing.
+
+**Channel id order is arrival order, not authorship order.** Concurrent sends race for ids at the
+grapevine daemon, so a burst can carry ids whose sequence disagrees with the senders' intent. The
+batcher appends in arrival order and joins, so it is order-preserving by construction — any
+apparent reordering originates upstream of the monitor.
