@@ -1,0 +1,5 @@
+# Configuration layer applied when this bundle is added to a profile.
+# References the package by name so Node resolution finds the entry point.
+- insert:
+    - id: monitor
+      name: dsh-plugin-monitor
