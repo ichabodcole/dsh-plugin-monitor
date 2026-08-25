@@ -184,3 +184,29 @@ describe("monitor tool", () => {
     expect(() => started[0].run()).toThrow(/non-empty command/);
   });
 });
+
+describe("plugin config", () => {
+  test("exports a schemastery schema, not a plain object", () => {
+    // dsh validates config against this at load; a plain object does not
+    // implement the Standard Schema interface and would fail there.
+    expect(typeof plugin.Config).toBe("function");
+  });
+
+  test("supplies the documented defaults", () => {
+    const resolved = plugin.Config(undefined);
+
+    expect(resolved.maxEventBytes).toBe(16 * 1024);
+    expect(resolved.throttleBytes).toBe(128 * 1024);
+    expect(resolved.killBytes).toBe(512 * 1024);
+    expect(resolved.spillBytes).toBe(256 * 1024);
+  });
+
+  test("accepts an operator override", () => {
+    expect(plugin.Config({ maxEventBytes: 32768 }).maxEventBytes).toBe(32768);
+  });
+
+  // Validation at load means a typo kills the boot, not the first event.
+  test("rejects a nonsensical budget", () => {
+    expect(() => plugin.Config({ maxEventBytes: 0 })).toThrow();
+  });
+});

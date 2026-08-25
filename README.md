@@ -61,6 +61,26 @@ before launching:
 dsh --dump-config | grep monitor
 ```
 
+### Tuning the delivery budgets
+
+Optional. The defaults are the policy for almost everyone; override only if a
+source legitimately needs more headroom, as a `config:` block on the profile entry:
+
+```yaml
+- id: monitor
+  name: dsh-plugin-monitor
+  config:
+    maxEventBytes: 32768 # bytes in one delivered event (default 16 KiB)
+    throttleBytes: 262144 # bytes per 10s before throttling (default 128 KiB)
+    killBytes: 1048576 # bytes per 10s before the monitor is stopped (default 512 KiB)
+    spillBytes: 524288 # capacity for event-clipped output (default 256 KiB)
+```
+
+Config is validated at load, so a mistyped budget fails the boot rather than the
+first overflowing event. Output clipped from an event is recoverable with
+`job_output <id>`; the event says how many bytes were delivered and which spill
+block holds the rest.
+
 ## Layout
 
 - `src/index.ts` — plugin entry (`name`, `inject`, `apply`); registers the `monitor` tool and

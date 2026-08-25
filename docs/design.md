@@ -264,27 +264,50 @@ exonerated end to end: the remaining suspect is the harness runtime's own event-
 That fidelity is **unbounded rather than bounded by design** — see the known limitation below
 before treating it as a contract.
 
-### Known limitation: no byte budget
+### Delivery budgets
 
-The rate limiter counts lines, not bytes. `admit()` records one timestamp per line and compares
-counts, so a single enormous line is one line against every threshold and is injected whole into
-the owner's context. The plugin's only byte cap is `STDERR_CAP_BYTES`, which guards the readable
-stderr path — precisely the path that does _not_ reach the model, while the path that does is
-uncapped.
+The rate limiter counts lines, and lines alone leave a hole: one enormous line
+is one line against every threshold. `command` takes an arbitrary shell command
+and real sources emit megabyte lines — a JSON log line, a base64 blob, a stack
+trace with an embedded payload — so the line thresholds protect against a
+firehose but not against a single fire hydrant. Byte budgets close that.
 
-Nothing hit this in the acceptance run because chat messages are human-scale, but `command` takes
-an arbitrary shell command and real sources emit megabyte lines: a JSON log line, a base64 blob,
-a stack trace with an embedded payload, `cat` on the wrong file. The rate limit protects against
-a firehose, not a single fire hydrant.
+Four, all operator-tunable through the profile's `config:` block and validated
+at load: `maxEventBytes` (16 KiB), `throttleBytes` (128 KiB per window),
+`killBytes` (512 KiB per window), `spillBytes` (256 KiB). Realistically almost
+nobody tunes, so the defaults are the policy.
 
-When it is fixed, two notes from the agent whose context gets injected:
+`throttleBytes` is the number that bounds context damage — once it engages, full
+delivery stops, so a hydrant costs at most one window before `killBytes` shoots
+it. `killBytes` bounds only how long that takes. Do not "fix" `killBytes`
+downward believing it bounds delivery.
 
-- **Budget per flush, not per line.** The batch window already coalesces bursts into one send, so
-  N medium lines inside 200ms can sum past any limit while every individual line looks innocent.
-- **Truncate with a pointer, not drop.** The registry keeps job output readable via the pull
-  route, so a clipped event can say `truncated at N bytes, full text via job_output monitor-N`.
-  That preserves one-wake-per-batch _and_ full recoverability without a second delivery
-  mechanism, and degrades to today's behavior exactly when nothing overflows.
+Wakes, not bytes, are the axis that hurts most: every event is a full inference
+request that re-reads the prefix, so the line thresholds do the bulk of the cost
+work and the byte ceilings exist to close the degenerate cases. Events append to
+the message suffix, so a fat event taxes its own request rather than the
+session's cache — which is what makes 16 KiB affordable at all.
+
+Clipping is line-granular in both directions. A flush clips at the last complete
+line that fits and spills whole remaining lines, so for JSONL sources every
+delivered _and_ recovered unit stays independently parseable and head-plus-spill
+reassembles into valid lines. Only a single line that alone exceeds the budget is
+cut mid-line, labelled a fragment, and cut on a codepoint boundary.
+
+The spill buffer is deliberately **separate** from the readable stderr buffer,
+because their eviction policies are opposite: stderr keeps the newest bytes
+(right for diagnostics), a spill must keep the oldest (contiguous with what was
+delivered), or the recovery pointer names an incoherent middle. Sharing would
+also let a large spill evict the stderr needed to debug the source that produced
+it. Blocks carry monotonic sequence numbers echoed in the event notice, so
+`job_output` answers present-or-evicted rather than leaving the reader to guess.
+
+Two decisions made explicitly. Suppressed bytes still consume the rolling window,
+or a source oscillating around the threshold thrashes deliver/suppress. And
+clipping re-encodes the decoded string rather than retaining raw chunks in the
+producers, which already `setEncoding('utf8')` — exact for valid sources, and it
+degrades only where the source was already mojibake, which is the right place for
+that fidelity to end.
 
 **Install into the profile you boot.** The plugin has to be added to the profile actually being
 launched — the web UI runs the `web` profile — and `dsh --dump-config | grep monitor` is the

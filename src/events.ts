@@ -1,5 +1,6 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import { clipToBytes, type SpillBuffer } from "./spill.js";
 
 /** Lines arriving within this window collapse into one notification. */
 export const DEFAULT_BATCH_WINDOW_MS = 200;
@@ -13,6 +14,22 @@ export const DEFAULT_THROTTLE_AT = 60;
 /** Lines per rate window above which a monitor is stopped outright. */
 export const DEFAULT_KILL_AT = 300;
 
+/** Bytes in one delivered event, past which the remainder spills. */
+export const DEFAULT_MAX_EVENT_BYTES = 16 * 1024;
+
+/** Bytes per rate window above which a monitor is throttled. */
+export const DEFAULT_THROTTLE_BYTES = 128 * 1024;
+
+/** Bytes per rate window above which a monitor is stopped outright. */
+export const DEFAULT_KILL_BYTES = 512 * 1024;
+
+/** What the spill sink retained, for the clip notice. */
+export interface SpillReport {
+  readonly seq: number;
+  readonly keptLines: number;
+  readonly totalLines: number;
+}
+
 /** Tuning for {@link EventDelivery}; every field has a documented default. */
 export interface DeliveryOptions {
   /** Human-readable monitor label, carried in every notification. */
@@ -25,6 +42,16 @@ export interface DeliveryOptions {
   readonly throttleAt?: number;
   /** Auto-kill threshold. Defaults to {@link DEFAULT_KILL_AT}. */
   readonly killAt?: number;
+  /** Bytes per delivered event. Defaults to {@link DEFAULT_MAX_EVENT_BYTES}. */
+  readonly maxEventBytes?: number;
+  /** Byte throttle threshold. Defaults to {@link DEFAULT_THROTTLE_BYTES}. */
+  readonly throttleBytes?: number;
+  /** Byte auto-kill threshold. Defaults to {@link DEFAULT_KILL_BYTES}. */
+  readonly killBytes?: number;
+  /** Job id, for pointing a clip notice at the recovery route. */
+  jobRef?(): string | undefined;
+  /** Retain lines clipped from an event so `job_output` can recover them. */
+  onSpill?(lines: string[]): SpillReport | undefined;
   /**
    * Stop the watch. Invoked when the kill threshold is crossed, after the
    * explanatory event has been delivered.
@@ -53,6 +80,12 @@ export class EventDelivery {
   private readonly rateWindowMs: number;
   private readonly throttleAt: number;
   private readonly killAt: number;
+  private readonly maxEventBytes: number;
+  private readonly throttleBytes: number;
+  private readonly killBytes: number;
+  private readonly jobRef: () => string | undefined;
+  private readonly onSpill: (lines: string[]) => SpillReport | undefined;
+  private spill: SpillBuffer | undefined;
   private readonly onAutoKill: (reason: string) => void;
 
   /** Lines waiting for the batch window to close. */
@@ -61,6 +94,8 @@ export class EventDelivery {
 
   /** Delivery timestamps inside the rolling rate window. */
   private recent: number[] = [];
+  /** Byte weights paired with {@link recent}, one per recorded line. */
+  private recentBytes: number[] = [];
   /** Lines withheld since throttling began. */
   private suppressed = 0;
   private throttled = false;
@@ -75,7 +110,21 @@ export class EventDelivery {
     this.rateWindowMs = options.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS;
     this.throttleAt = options.throttleAt ?? DEFAULT_THROTTLE_AT;
     this.killAt = options.killAt ?? DEFAULT_KILL_AT;
+    this.maxEventBytes = options.maxEventBytes ?? DEFAULT_MAX_EVENT_BYTES;
+    this.throttleBytes = options.throttleBytes ?? DEFAULT_THROTTLE_BYTES;
+    this.killBytes = options.killBytes ?? DEFAULT_KILL_BYTES;
+    this.jobRef = options.jobRef ?? (() => undefined);
+    this.onSpill = options.onSpill ?? ((lines) => this.spill?.add(lines));
     this.onAutoKill = options.onAutoKill;
+  }
+
+  /**
+   * Point clipped output at a spill buffer. Producers own the buffer because
+   * they also own `readOutput`, which is how a consumer recovers it.
+   * @param spill - the producer's spill buffer.
+   */
+  attachSpill(spill: SpillBuffer): void {
+    this.spill = spill;
   }
 
   /** Queue one output line for delivery at the end of the batch window. */
@@ -106,7 +155,11 @@ export class EventDelivery {
     this.flush();
     const withheld = this.suppressed;
     this.suppressed = 0;
-    this.send(withheld > 0 ? `${line} (${withheld} line(s) withheld while throttled)` : line);
+    const text = withheld > 0 ? `${line} (${withheld} line(s) withheld while throttled)` : line;
+    // Capped, never dropped: a cancel reason is caller-supplied and unbounded,
+    // but a terminal fact that never arrives is the silence this whole design
+    // exists to prevent.
+    this.send(clipToBytes(text, this.maxEventBytes));
   }
 
   /** Deliver whatever is pending now, closing the current batch window early. */
@@ -125,11 +178,73 @@ export class EventDelivery {
       return;
     }
 
-    if (this.admit(lines.length)) {
-      this.send(lines.join("\n"));
+    const { delivered, notice } = this.applyBudget(lines);
+    if (this.admit(lines.length, Buffer.byteLength(lines.join("\n")))) {
+      this.send(notice === undefined ? delivered : `${delivered}\n${notice}`);
       return;
     }
     this.suppressed += lines.length;
+  }
+
+  /**
+   * Fit one flush inside the per-event byte budget.
+   *
+   * Clips on a line boundary, because a flush is joined LINES and a line is the
+   * unit of meaning: cutting mid-JSON delivers parseable lines plus one
+   * fragment of garbage a consumer may try to parse. Only a single line that
+   * alone exceeds the budget is cut mid-line, and it is labelled a fragment.
+   *
+   * @param lines - the pending batch, in arrival order.
+   * @returns the text to deliver and an optional clip notice.
+   */
+  private applyBudget(lines: string[]): { delivered: string; notice?: string } {
+    const joined = lines.join("\n");
+    const totalBytes = Buffer.byteLength(joined);
+    if (totalBytes <= this.maxEventBytes) return { delivered: joined };
+
+    const kept: string[] = [];
+    let keptBytes = 0;
+    for (const line of lines) {
+      const size = Buffer.byteLength(line) + (kept.length > 0 ? 1 : 0);
+      if (keptBytes + size > this.maxEventBytes) break;
+      kept.push(line);
+      keptBytes += size;
+    }
+
+    let fragment = false;
+    if (kept.length === 0) {
+      const head = clipToBytes(lines[0], this.maxEventBytes);
+      kept.push(head);
+      keptBytes = Buffer.byteLength(head);
+      fragment = true;
+    }
+
+    const remainder = fragment
+      ? [lines[0].slice(kept[0].length), ...lines.slice(1)]
+      : lines.slice(kept.length);
+    const report = this.onSpill(remainder.filter((line) => line !== ""));
+
+    return {
+      delivered: kept.join("\n"),
+      notice: this.clipNotice(keptBytes, totalBytes, fragment, report),
+    };
+  }
+
+  /** State exactly what was delivered and where the rest is, in bytes. */
+  private clipNotice(
+    keptBytes: number,
+    totalBytes: number,
+    fragment: boolean,
+    report?: SpillReport,
+  ): string {
+    const cut = fragment ? "; last line cut, delivered as a fragment" : "";
+    const id = this.jobRef();
+    const route =
+      report === undefined
+        ? "remainder not retained"
+        : `remainder in job_output ${id ?? "<job id>"}, spill #${report.seq} ` +
+          `(${report.keptLines} of ${report.totalLines} line(s))`;
+    return `[monitor clipped: delivered first ${keptBytes} of ${totalBytes} bytes${cut}; ${route}]`;
   }
 
   /** Stop delivering. Pending lines are dropped; the watch is over. */
@@ -146,13 +261,24 @@ export class EventDelivery {
    * Record `count` lines against the rolling window and decide their fate.
    * @returns whether this batch may be delivered in full.
    */
-  private admit(count: number): boolean {
+  private admit(count: number, bytes: number): boolean {
     const now = Date.now();
     const cutoff = now - this.rateWindowMs;
-    this.recent = this.recent.filter((at) => at > cutoff);
-    for (let i = 0; i < count; i += 1) this.recent.push(now);
+    const keep = this.recent
+      .map((at, i) => [at, this.recentBytes[i]] as const)
+      .filter(([at]) => at > cutoff);
+    this.recent = keep.map(([at]) => at);
+    this.recentBytes = keep.map(([, size]) => size);
+    // Attempted bytes count even when the batch is suppressed below, or a
+    // source oscillating around the threshold thrashes deliver/suppress.
+    const perLine = count > 0 ? bytes / count : 0;
+    for (let i = 0; i < count; i += 1) {
+      this.recent.push(now);
+      this.recentBytes.push(perLine);
+    }
+    const windowBytes = this.recentBytes.reduce((sum, size) => sum + size, 0);
 
-    if (this.recent.length > this.killAt) {
+    if (this.recent.length > this.killAt || windowBytes > this.killBytes) {
       this.send(
         `monitor stopped: ${this.label} produced over ${this.killAt} lines in ` +
           `${Math.round(this.rateWindowMs / 1000)}s. Re-arm with a tighter filter.`,
@@ -162,7 +288,7 @@ export class EventDelivery {
       return false;
     }
 
-    if (this.recent.length > this.throttleAt) {
+    if (this.recent.length > this.throttleAt || windowBytes > this.throttleBytes) {
       if (!this.throttled) {
         this.throttled = true;
         this.send(

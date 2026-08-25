@@ -4,7 +4,10 @@ import type { UserMessage } from "@deepseek-ai/dsh-llm";
 import { startCommand } from "./command.ts";
 import { EventDelivery } from "./events.ts";
 
-function harness(label = "test", overrides: { throttleAt?: number; killAt?: number } = {}) {
+function harness(
+  label = "test",
+  overrides: { throttleAt?: number; killAt?: number; maxEventBytes?: number } = {},
+) {
   const texts: string[] = [];
   const agent = {
     id: "session-1",
@@ -132,8 +135,13 @@ describe("startCommand terminal ordering", () => {
   // ever fires on another platform or runtime, that was a live question, not a
   // superstition.
   test("delivers output written just before exit", async () => {
-    // Thresholds raised: this test is about drain ordering, not rate limiting.
-    const { texts, delivery } = harness("test", { throttleAt: 1e6, killAt: 1e6 });
+    // Every budget raised: this test is about drain ordering, not rate
+    // limiting or byte clipping.
+    const { texts, delivery } = harness("test", {
+      throttleAt: 1e6,
+      killAt: 1e6,
+      maxEventBytes: 1e9,
+    });
     const hooks = startCommand({ command: "echo hello; seq 1 20000", delivery });
     await hooks.done;
     await sleep(20);
@@ -155,5 +163,38 @@ describe("startCommand terminal ordering", () => {
     // Without escalation this never settles and the job wedges.
     const outcome = await hooks.done;
     expect(outcome.status).toBe("killed");
+  });
+});
+
+describe("startCommand spill recovery", () => {
+  // The clip notice promises job_output can recover the remainder. Before this,
+  // readOutput served stderr only and that promise named nothing.
+  test("recovers event-clipped stdout through readOutput", async () => {
+    const { texts, delivery } = harness("clip", { maxEventBytes: 20 });
+    const hooks = startCommand({
+      command: "printf 'aaaa\\nbbbbbbbbbbbbbbbbbbbbbbbb\\n'",
+      delivery,
+    });
+
+    await hooks.done;
+    await sleep(20);
+
+    expect(texts.join("\n")).toMatch(/monitor clipped/);
+    expect(hooks.readOutput?.()).toContain("bbbbbbbb");
+  });
+
+  test("keeps stderr and spilled stdout distinguishable in readOutput", async () => {
+    const { delivery } = harness("both", { maxEventBytes: 20 });
+    const hooks = startCommand({
+      command: "printf 'oops\\n' >&2; printf 'cccccccccccccccccccccccc\\n'",
+      delivery,
+    });
+
+    await hooks.done;
+    await sleep(20);
+
+    const readable = hooks.readOutput?.() ?? "";
+    expect(readable).toContain("oops");
+    expect(readable).toContain("monitor spill #1");
   });
 });

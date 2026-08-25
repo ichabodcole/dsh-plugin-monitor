@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { JobHooks, JobOutcome } from "@deepseek-ai/dsh-jobs";
 import type { EventDelivery } from "./events.js";
 import { LineSplitter } from "./lines.js";
+import { SpillBuffer } from "./spill.js";
 
 /** How long a non-persistent monitor runs before it is stopped. */
 export const DEFAULT_TIMEOUT_MS = 5 * 60_000;
@@ -11,6 +12,9 @@ const STDERR_CAP_BYTES = 64 * 1024;
 
 /** Grace between SIGTERM and SIGKILL for a child that ignores the first. */
 const KILL_GRACE_MS = 5_000;
+
+/** Capacity of the buffer holding output clipped from events. */
+export const DEFAULT_SPILL_BYTES = 256 * 1024;
 
 /** Inputs for {@link startCommand}. */
 export interface CommandOptions {
@@ -22,6 +26,8 @@ export interface CommandOptions {
   readonly timeoutMs?: number;
   /** Grace before SIGTERM escalates to SIGKILL. Defaults to {@link KILL_GRACE_MS}. */
   readonly killGraceMs?: number;
+  /** Capacity of the event-clip spill buffer. Defaults to {@link DEFAULT_SPILL_BYTES}. */
+  readonly spillBytes?: number;
 }
 
 /**
@@ -58,6 +64,9 @@ export function startCommand(options: CommandOptions): JobHooks {
   const done = new Promise<JobOutcome>((resolve) => {
     settle = resolve;
   });
+
+  const spill = new SpillBuffer(options.spillBytes ?? DEFAULT_SPILL_BYTES);
+  delivery.attachSpill(spill);
 
   let settled = false;
   let stderr = "";
@@ -180,7 +189,9 @@ export function startCommand(options: CommandOptions): JobHooks {
     readOutput(): string {
       const delta = stderr.slice(readCursor);
       readCursor = stderr.length;
-      return delta;
+      // Both halves of the readable side: stderr, which was never an event, and
+      // whatever the byte budget clipped out of one.
+      return [delta, spill.readDelta()].filter((part) => part !== "").join("");
     },
   };
 }

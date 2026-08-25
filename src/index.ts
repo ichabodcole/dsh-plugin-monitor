@@ -1,8 +1,14 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { JobHooks, JobId, JobStart } from "@deepseek-ai/dsh-jobs";
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import { DEFAULT_TIMEOUT_MS, startCommand } from "./command.js";
-import { EventDelivery } from "./events.js";
+import z from "@deepseek-ai/schemastery";
+import { DEFAULT_SPILL_BYTES, DEFAULT_TIMEOUT_MS, startCommand } from "./command.js";
+import {
+  DEFAULT_KILL_BYTES,
+  DEFAULT_MAX_EVENT_BYTES,
+  DEFAULT_THROTTLE_BYTES,
+  EventDelivery,
+} from "./events.js";
 import { startWebSocket } from "./websocket.js";
 
 export const name = "monitor";
@@ -15,6 +21,33 @@ declare module "@deepseek-ai/dsh-jobs" {
     monitor: "monitor";
   }
 }
+
+/**
+ * Operator-tunable delivery budgets, supplied through the profile:
+ *
+ * ```yaml
+ * - id: monitor
+ *   name: dsh-plugin-monitor
+ *   config: { maxEventBytes: 32768 }
+ * ```
+ *
+ * Validated at load, so a mistyped budget fails the boot rather than the first
+ * overflowing event. Realistically almost nobody tunes these, so the defaults
+ * are the actual policy.
+ */
+export const Config = z.object({
+  /** Bytes in one delivered event; the remainder spills to `job_output`. */
+  maxEventBytes: z.number().step(1).min(1024).default(DEFAULT_MAX_EVENT_BYTES),
+  /** Bytes per rate window above which delivery throttles. Bounds context damage per window. */
+  throttleBytes: z.number().step(1).min(1024).default(DEFAULT_THROTTLE_BYTES),
+  /** Bytes per rate window above which the monitor is stopped. Bounds how long a firehose runs. */
+  killBytes: z.number().step(1).min(1024).default(DEFAULT_KILL_BYTES),
+  /** Capacity of the buffer holding event-clipped output for recovery. */
+  spillBytes: z.number().step(1).min(1024).default(DEFAULT_SPILL_BYTES),
+});
+
+/** Resolved delivery budgets. */
+export type Config = ReturnType<typeof Config>;
 
 // `tools` is the registry, `jobs` the background-job runtime (registered under
 // that exact name by the JobRegistry service definition), and `systemPrompt`
@@ -55,7 +88,7 @@ const GUIDANCE =
  * waking delivery. The registry has no per-output notification to hook, and
  * needs none. See docs/design.md.
  */
-export function apply(ctx: Context) {
+export function apply(ctx: Context, config: Config = Config(undefined)) {
   ctx.systemPrompt.section({ name: "tool:monitor", order: 107, text: GUIDANCE });
 
   ctx.tools.register(
@@ -109,6 +142,10 @@ export function apply(ctx: Context) {
         let id: JobId | undefined;
         const delivery = new EventDelivery(owner, {
           label: args.label,
+          maxEventBytes: config.maxEventBytes,
+          throttleBytes: config.throttleBytes,
+          killBytes: config.killBytes,
+          jobRef: () => id,
           onAutoKill: (reason) => {
             if (id !== undefined) ctx.jobs.kill(id, owner, reason);
           },
@@ -120,8 +157,18 @@ export function apply(ctx: Context) {
           owner,
           run: (): JobHooks =>
             args.command !== undefined
-              ? startCommand({ command: args.command, delivery, timeoutMs })
-              : startWebSocket({ url: args.ws_url as string, delivery, timeoutMs }),
+              ? startCommand({
+                  command: args.command,
+                  delivery,
+                  timeoutMs,
+                  spillBytes: config.spillBytes,
+                })
+              : startWebSocket({
+                  url: args.ws_url as string,
+                  delivery,
+                  timeoutMs,
+                  spillBytes: config.spillBytes,
+                }),
         };
 
         id = ctx.jobs.start(spec);

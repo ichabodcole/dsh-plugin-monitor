@@ -198,3 +198,110 @@ describe("EventDelivery terminal reporting", () => {
     expect(texts()[texts().length - 1]).toContain("rate limit exceeded");
   });
 });
+
+describe("EventDelivery byte budget", () => {
+  function budgeted(overrides: Record<string, unknown> = {}) {
+    const { sent, agent, texts } = recorder();
+    const spilled: string[][] = [];
+    const delivery = new EventDelivery(agent, {
+      label: "budget",
+      batchWindowMs: 1,
+      maxEventBytes: 20,
+      onSpill: (lines: string[]) => {
+        spilled.push(lines);
+        return { seq: spilled.length, keptLines: lines.length, totalLines: lines.length };
+      },
+      onAutoKill: () => {},
+      ...overrides,
+    });
+    return { sent, texts, spilled, delivery };
+  }
+
+  // Clipping mid-line would hand a JSONL consumer parseable lines plus one
+  // fragment of garbage, so the cut lands on a line boundary.
+  test("clips at the last whole line that fits", () => {
+    const { texts, spilled, delivery } = budgeted();
+
+    delivery.push("aaaa");
+    delivery.push("bbbb");
+    delivery.push("cccccccccccccccccccc");
+    delivery.flush();
+
+    expect(texts()[0]).toContain("aaaa\nbbbb");
+    expect(texts()[0]).not.toContain("cccc");
+    expect(spilled[0]).toEqual(["cccccccccccccccccccc"]);
+  });
+
+  test("names the spill and its byte counts so a reader can price the call", () => {
+    const { texts, delivery } = budgeted();
+
+    delivery.push("aaaa");
+    delivery.push("cccccccccccccccccccc");
+    delivery.flush();
+
+    expect(texts()[0]).toMatch(/job_output/);
+    expect(texts()[0]).toMatch(/spill #1/);
+  });
+
+  test("cuts a single oversized line and marks it a fragment", () => {
+    const { texts, spilled, delivery } = budgeted();
+
+    delivery.push("x".repeat(50));
+    delivery.flush();
+
+    expect(texts()[0]).toContain("fragment");
+    expect(spilled).toHaveLength(1);
+  });
+
+  test("delivers a flush that fits untouched", () => {
+    const { texts, spilled, delivery } = budgeted();
+
+    delivery.push("small");
+    delivery.flush();
+
+    expect(texts()[0]).toContain("small");
+    expect(texts()[0]).not.toMatch(/job_output/);
+    expect(spilled).toHaveLength(0);
+  });
+
+  test("caps an announcement without ever suppressing it", () => {
+    const { texts, delivery } = budgeted();
+
+    delivery.announce("y".repeat(100));
+
+    expect(texts()).toHaveLength(1);
+    expect(Buffer.byteLength(texts()[0])).toBeLessThan(200);
+  });
+
+  // Otherwise a source oscillating around the threshold thrashes
+  // deliver/suppress every window.
+  test("counts suppressed bytes against the rolling window", () => {
+    const { texts, delivery } = budgeted({ throttleBytes: 30, killBytes: 1e9, maxEventBytes: 1e6 });
+
+    delivery.push("a".repeat(25));
+    delivery.flush();
+    delivery.push("b".repeat(25));
+    delivery.flush();
+    delivery.push("c".repeat(25));
+    delivery.flush();
+
+    expect(texts().some((t) => t.includes("throttled"))).toBe(true);
+  });
+
+  test("stops a monitor that exceeds the kill byte budget", () => {
+    const kills: string[] = [];
+    const { delivery } = budgeted({
+      throttleBytes: 20,
+      killBytes: 60,
+      maxEventBytes: 1e6,
+      onAutoKill: (r: string) => kills.push(r),
+    });
+
+    for (let i = 0; i < 5; i += 1) {
+      delivery.push("z".repeat(30));
+      delivery.flush();
+    }
+
+    expect(kills).toHaveLength(1);
+  });
+});

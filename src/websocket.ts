@@ -1,5 +1,7 @@
 import type { JobHooks, JobOutcome } from "@deepseek-ai/dsh-jobs";
+import { DEFAULT_SPILL_BYTES } from "./command.js";
 import type { EventDelivery } from "./events.js";
+import { SpillBuffer } from "./spill.js";
 
 /** Inputs for {@link startWebSocket}. */
 export interface WebSocketOptions {
@@ -9,6 +11,8 @@ export interface WebSocketOptions {
   readonly delivery: EventDelivery;
   /** Deadline in ms, or `undefined` for a session-length (persistent) watch. */
   readonly timeoutMs?: number;
+  /** Capacity of the event-clip spill buffer. Defaults to {@link DEFAULT_SPILL_BYTES}. */
+  readonly spillBytes?: number;
 }
 
 /**
@@ -36,6 +40,9 @@ export function startWebSocket(options: WebSocketOptions): JobHooks {
   if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
     throw new Error(`monitor ws_url must be ws: or wss:, got: ${parsed.protocol}`);
   }
+
+  const spill = new SpillBuffer(options.spillBytes ?? DEFAULT_SPILL_BYTES);
+  delivery.attachSpill(spill);
 
   const socket = new WebSocket(url);
 
@@ -109,5 +116,10 @@ export function startWebSocket(options: WebSocketOptions): JobHooks {
       socket.close();
     },
     done,
+    // A ws monitor had no readable side at all before the byte budget; it needs
+    // one for the same reason the command producer does.
+    readOutput(): string {
+      return spill.readDelta();
+    },
   };
 }
