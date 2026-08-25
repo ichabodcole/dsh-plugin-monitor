@@ -89,15 +89,16 @@ branch can still break `develop`.
 git checkout develop && git push origin develop   # the PR can only see what is pushed
 ```
 
-Dispatch a subagent that has not been part of the work. Give it the tree, not the conversation:
+Dispatch a subagent that has not been part of the work. Point it at the repo; do not summarize
+the work for it:
 
 > Read `git log main..develop` and `git diff main..develop --stat`. Write a PR title and body
 > describing what changed and why it matters to someone installing this plugin. Do not describe
 > the process that produced it. Return the title on the first line, then a blank line, then the
 > body.
 
-Do not write it yourself. An agent that lived through the work writes the story it remembers
-rather than the change that shipped.
+Do not write it yourself. An agent that did the work describes what it remembers instead of what
+the diff shows.
 
 Split the reply into `/tmp/pr-title.txt` and `/tmp/pr-body.md`.
 
@@ -111,8 +112,6 @@ not claim more than was verified.**
   whether the acceptance scenario in [`docs/design.md`](../../../docs/design.md) was re-run, or
   why not.
 - Does it describe a default? Was that default exercised, or only a value chosen for a test?
-
-Landing is where an unverified claim becomes a promise to a stranger.
 
 ## 4 · Cold-read it
 

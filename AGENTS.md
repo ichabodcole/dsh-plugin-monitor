@@ -9,7 +9,7 @@ Conventions for agents working in this repo. Policy lives here; procedures live 
   squash, do not rewrite.** The commit bodies in this
   repo carry reasoning that the diffs do not — why delivery targets `next-step` rather than
   `next-turn`, why the terminal path hangs off `close`, which guard is a documented guess rather
-  than a proven fix. Squashing discards exactly the content that makes the history worth keeping.
+  than a proven fix. Squashing discards those bodies.
 - **`develop → main`: pull request.** The agent opens it; **a human merges it.**
 - **Conventional commits.** `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
 - **Versions are bumped by hand**, at publish time. There is no release automation here, so no
