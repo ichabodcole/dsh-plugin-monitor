@@ -6,14 +6,11 @@ Conventions for agents working in this repo. Policy lives here; procedures live 
 ## Branch Landing Policy
 
 - **`feature → develop`: named merge — `git merge --no-ff` with a hand-written message. Do not
-  squash, do not rewrite.** The commit bodies in this
-  repo carry reasoning that the diffs do not — why delivery targets `next-step` rather than
-  `next-turn`, why the terminal path hangs off `close`, which guard is a documented guess rather
-  than a proven fix. Squashing discards those bodies.
+  squash, do not rewrite.** Commit bodies here carry reasoning the diffs do not; squashing
+  discards them.
 - **`develop → main`: pull request.** The agent opens it; **a human merges it.**
 - **Conventional commits.** `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
-- **Versions are bumped by hand**, at publish time. There is no release automation here, so no
-  commit type moves a version on its own.
+- **Versions are bumped by hand**, at publish time. No commit type moves a version.
 
 The procedure that follows this policy is [`.agents/skills/land`](.agents/skills/land/SKILL.md).
 
@@ -22,9 +19,9 @@ The procedure that follows this policy is [`.agents/skills/land`](.agents/skills
 Published to npm as `dsh-plugin-monitor`, unscoped, matching the ecosystem's `dsh-plugin-*`
 convention. Two discovery surfaces, both of which must stay intact:
 
-- the **`dsh-plugin` GitHub topic** on the repo — dsh's `CONTRIBUTING.md` names this as the way to
-  share a plugin, and community marketplaces browse it;
-- the **`dsh-plugin` npm keyword** in `package.json` — not official, but what ~2,800 packages use.
+- the **`dsh-plugin` GitHub topic** on the repo — how dsh's `CONTRIBUTING.md` says to share a
+  plugin, and what community marketplaces browse;
+- the **`dsh-plugin` npm keyword** in `package.json`.
 
 `dsh plugin add` forwards to pnpm, so a git install also works — but it fetches sources without
 build output, and only runs `prepare` if the consumer allowlists it. **npm is the path that works

@@ -9,15 +9,14 @@ description:
 
 # land — the merge step
 
-**Scope: merging.** Review, quality gates and documentation are separate work that still applies.
-If it has not been done, say so before merging rather than merging quietly.
+**Scope: merging.** Review, quality gates and documentation still apply. If they have not been
+done, say so before merging.
 
 **Policy: [`AGENTS.md`](../../../AGENTS.md) § Branch Landing Policy.** Follow it; do not restate it
 here.
 
-**§1 is `feature → develop`. §2–5 are `develop → main`.** Separate jobs. You are usually asked for
-one, not both. **If a merge conflicts at any point, stop and hand it to the human** — resolving a
-conflict is a judgement call this procedure does not cover.
+**§1 is `feature → develop`. §2–5 are `develop → main`.** Separate jobs; you are usually asked for
+one. **If a merge conflicts, stop and hand it to the human.**
 
 ---
 
@@ -42,8 +41,7 @@ git merge-base --is-ancestor origin/<base> <base> && echo "base current"
 
 ## 1 · feature → develop
 
-**Order matters. The message is written before the merge, because `git merge` with no `-F` takes
-the default `Merge branch '<x>'` and the policy exists to prevent exactly that.**
+**Write the message before merging** — `git merge` without `-F` takes a default message.
 
 **1.1 — gate the branch you are about to land**, standing on it:
 
@@ -80,8 +78,7 @@ bun run check > /tmp/gate.log 2>&1; echo $?   # the MERGE RESULT, not the branch
 git push origin develop
 ```
 
-Gating twice is deliberate: 1.1 proves the branch is sound, 1.4 proves the combination is. A clean
-branch can still break `develop`.
+Both gates are needed: a clean branch can still break `develop`.
 
 ## 2 · develop → main: the message, written by a FRESH agent
 
@@ -97,8 +94,7 @@ the work for it:
 > the process that produced it. Return the title on the first line, then a blank line, then the
 > body.
 
-Do not write it yourself. An agent that did the work describes what it remembers instead of what
-the diff shows.
+Do not write it yourself — you would describe what you remember, not what the diff shows.
 
 Split the reply into `/tmp/pr-title.txt` and `/tmp/pr-body.md`.
 
