@@ -1,0 +1,38 @@
+# The gate, run where it cannot be skipped.
+#
+# The Husky pre-commit hook runs `bun run check` too and is the faster feedback, but a local hook
+# is bypassable with `--no-verify` and only ever sees one machine. Several tests here assert real
+# OS behaviour — process-group kills, SIGTERM/SIGKILL escalation, batch timing — so a second
+# platform is the point, not incidental.
+#
+# It runs `bun run check` and nothing else. Splitting the gate into parallel jobs would make this
+# file a second declaration of what "checked" means, and two declarations drift.
+name: check
+
+on:
+  # `branches` rather than a bare `push:` so a tag push does not re-run the gate on a commit that
+  # has already passed it. release-please tags every release.
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # Pinned to the version this repo develops against. Floating on `latest` lets a runtime
+          # release turn the gate red with no commit behind it.
+          bun-version: 1.4.0
+      - run: bun install --frozen-lockfile
+      - run: bun run check

@@ -10,9 +10,30 @@ Conventions for agents working in this repo. Policy lives here; procedures live 
   discards them.
 - **`develop → main`: pull request.** The agent opens it; **a human merges it.**
 - **Conventional commits.** `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
-- **Versions are bumped by hand**, at publish time. No commit type moves a version.
+- **Versions are computed by release-please** from the commit log, not chosen by hand. While on
+  `0.x`: `feat` and `fix` bump the patch, a breaking change bumps the minor.
 
 The procedure that follows this policy is [`.agents/skills/land`](.agents/skills/land/SKILL.md).
+
+## Releasing
+
+Merging `develop → main` triggers release-please, which opens a release PR bumping
+`package.json` and writing `CHANGELOG.md`. Merging that PR tags the release.
+
+**Publishing is manual and cannot be automated** — `npm publish` requires an interactive OTP.
+Publish from the tagged tree, after the guards:
+
+```bash
+git status --porcelain            # empty
+npm whoami                        # authenticated
+npm view dsh-plugin-monitor@$(node -p "require('./package.json').version")   # must 404
+bun run build && bun run check > /tmp/gate.log 2>&1; echo $?
+npm pack --dry-run                # inspect the file list
+npm publish
+```
+
+After publishing, `npm view` can 404 for several minutes on a successful publish — the CDN
+read-replica lags. Do not treat that as a failed publish.
 
 ## Distribution
 

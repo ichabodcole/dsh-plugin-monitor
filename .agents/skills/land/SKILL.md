@@ -134,6 +134,10 @@ gh pr edit <number> --title "$(cat /tmp/pr-title.txt)" --body-file /tmp/pr-body.
 
 Then stop and hand the human the link. **Do not merge.** Merging `main` is the human's call.
 
+Merging it triggers release-please, which opens a release PR carrying the version bump and
+changelog. That PR is also the human's to merge, and publishing is manual — see
+[`AGENTS.md`](../../../AGENTS.md) § Releasing.
+
 ---
 
 ## Feedback

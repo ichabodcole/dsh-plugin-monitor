@@ -1,0 +1,30 @@
+# Versioning and the changelog, derived from the commit log rather than decided at publish time.
+#
+# `release-type: node` makes package.json the version of record, which is exactly what `npm
+# publish` ships — so the tag, the changelog and the published artifact cannot disagree.
+#
+# Nothing here publishes. `npm publish` requires an interactive OTP and cannot run unattended;
+# this workflow prepares the version and the tag, and a human publishes from the tagged tree.
+on:
+  push:
+    branches:
+      - main
+  # The push trigger cannot recover a missed release: if a run is blocked — read-only workflow
+  # permissions being the usual cause — fixing the cause fires nothing, and the only other way to
+  # re-run it is pushing another commit to main.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+name: release-please
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
