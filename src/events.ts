@@ -226,12 +226,21 @@ export class EventDelivery {
 
     return {
       delivered: kept.join("\n"),
-      notice: this.clipNotice(keptBytes, totalBytes, fragment, report),
+      notice: this.clipNotice(kept.length, lines.length, keptBytes, totalBytes, fragment, report),
     };
   }
 
-  /** State exactly what was delivered and where the rest is, in bytes. */
+  /**
+   * State exactly what was delivered and where the rest is.
+   *
+   * Both figures are FLUSH-scoped, and the wording says so: a batch may hold
+   * several lines, and a total that reads as one message's size sends careful
+   * readers hunting for a bug in arithmetic that was always correct. Line
+   * counts make the scope unmistakable at a glance.
+   */
   private clipNotice(
+    keptLines: number,
+    totalLines: number,
     keptBytes: number,
     totalBytes: number,
     fragment: boolean,
@@ -244,7 +253,10 @@ export class EventDelivery {
         ? "remainder not retained"
         : `remainder in job_output ${id ?? "<job id>"}, spill #${report.seq} ` +
           `(${report.keptLines} of ${report.totalLines} line(s))`;
-    return `[monitor clipped: delivered first ${keptBytes} of ${totalBytes} bytes${cut}; ${route}]`;
+    return (
+      `[monitor clipped: delivered ${keptLines} of ${totalLines} lines, ` +
+      `first ${keptBytes} of ${totalBytes} flush bytes${cut}; ${route}]`
+    );
   }
 
   /** Stop delivering. Pending lines are dropped; the watch is over. */

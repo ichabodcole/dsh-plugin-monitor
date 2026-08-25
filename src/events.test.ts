@@ -305,3 +305,29 @@ describe("EventDelivery byte budget", () => {
     expect(kills).toHaveLength(1);
   });
 });
+
+describe("clip notice scope", () => {
+  // Two separate scope misreadings in one day — grapevine's "+N chars" hint and
+  // this notice — both because a flush-scoped total reads as a per-message one.
+  // Line counts and the word "flush" make the scope unmistakable.
+  test("states line counts and marks the byte total as flush-scoped", () => {
+    const { texts, agent } = recorder();
+    const delivery = new EventDelivery(agent, {
+      label: "scope",
+      batchWindowMs: 1,
+      maxEventBytes: 20,
+      jobRef: () => "monitor-1",
+      onAutoKill: () => {},
+      onSpill: () => ({ seq: 1, keptLines: 2, totalLines: 2 }),
+    });
+
+    delivery.push("aaaa");
+    delivery.push("bbbbbbbbbbbbbbbbbbbb");
+    delivery.push("cccccccccccccccccccc");
+    delivery.flush();
+
+    const notice = texts()[0];
+    expect(notice).toContain("delivered 1 of 3 lines");
+    expect(notice).toContain("flush bytes");
+  });
+});
