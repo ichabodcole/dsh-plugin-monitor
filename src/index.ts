@@ -1,26 +1,46 @@
-import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
+import type { Context } from "@deepseek-ai/cordis";
+import type { JobHooks, JobId, JobStart } from "@deepseek-ai/dsh-jobs";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { DEFAULT_TIMEOUT_MS, startCommand } from "./command.js";
+import { EventDelivery } from "./events.js";
+import { startWebSocket } from "./websocket.js";
 
 export const name = "monitor";
 
-// Minimal view of the harness context this plugin touches. The jobs surface
-// follows the background-job runtime's producer contract; replace with the
-// real exported types once we depend on the jobs package directly.
-interface MonitorPluginContext {
-  tools: { register(tool: ToolDefinition): void };
-  jobs: {
-    start(spec: {
-      kind: string;
-      label: string;
-      owner: unknown;
-      run(): unknown;
-    }): Promise<{ id?: string }>;
-  };
+// Claim `monitor` as a job kind. The registry treats JobKindMap as an open
+// namespace extended by declaration merging; the kind doubles as the job id
+// prefix, so ids read `monitor-1`, `monitor-2`, ...
+declare module "@deepseek-ai/dsh-jobs" {
+  interface JobKindMap {
+    monitor: "monitor";
+  }
 }
 
-// `tools` gives us the registry; `jobs` is the background-job runtime
-// (ctx.jobs.start with a producer supplying cancel/done/readOutput).
-export const inject = ["tools", "jobs"];
+// `tools` is the registry, `jobs` the background-job runtime (registered under
+// that exact name by the JobRegistry service definition), and `systemPrompt`
+// carries the guidance below.
+export const inject = ["tools", "jobs", "systemPrompt"];
+
+/**
+ * How the model should treat monitors. Registered as a system-prompt section
+ * for the same reason `dsh-tool-jobs` registers one for background jobs: the
+ * tool description explains how to arm a monitor, but nothing else tells the
+ * model that events will arrive unprompted. An agent that does not know it will
+ * be woken tends to poll anyway.
+ */
+const GUIDANCE =
+  "Monitors deliver events, not replies. A monitor you arm will inject messages into this " +
+  "session on the monitor's own schedule — each event is the watched source speaking, never " +
+  "the user, even if it arrives while you await their answer. Never poll, sleep, or spend a " +
+  "turn checking on a monitor: if nothing has arrived, nothing has happened, and you will be " +
+  "woken when it does. Silence from a monitor is only meaningful if you armed it to break " +
+  "silence on failure — when watching for an outcome, make the source emit on every terminal " +
+  "state (success, failure, crash, exit), not just the happy path, or a dead process is " +
+  "indistinguishable from a quiet one. Track every monitor id you start, and kill (job_kill) " +
+  "any monitor whose purpose has passed — an unwatched watch is pure noise and cost. Keep " +
+  "monitored sources filtered to lines you would act on; a monitor that floods will be " +
+  "throttled and then stopped. The label you give a monitor is shown with every event: name " +
+  "the thing being watched, not the mechanism.";
 
 /**
  * dsh-plugin-monitor
@@ -28,13 +48,16 @@ export const inject = ["tools", "jobs"];
  * Arms a background watch (shell command or WebSocket) whose output lines
  * become asynchronous events delivered to the owning agent session.
  *
- * Builds on the dsh background-job runtime: the watch runs as a job whose
- * producer streams line-delimited output via readOutput(). The open design
- * question this plugin exists to explore: dsh wakes an idle owner on job
- * COMPLETION only, and agent.inject() appends context without waking. A true
- * monitor needs wake-on-output — see docs/design.md.
+ * The watch runs as a background job, so it is stoppable by the ordinary
+ * `job_kill` route and visible to `job_list`. Because the producer holds the
+ * output stream in-process, it line-splits and batches events itself and
+ * delivers them with `agent.send(event, 'next-step', true)` — the runtime's
+ * waking delivery. The registry has no per-output notification to hook, and
+ * needs none. See docs/design.md.
  */
-export function apply(ctx: MonitorPluginContext) {
+export function apply(ctx: Context) {
+  ctx.systemPrompt.section({ name: "tool:monitor", order: 107, text: GUIDANCE });
+
   ctx.tools.register(
     defineTool({
       name: "monitor",
@@ -63,20 +86,48 @@ export function apply(ctx: MonitorPluginContext) {
       },
       output: {
         schema: { type: "string" },
-        render: (_args: unknown, value: string) => [{ type: "text" as const, text: value }],
+        render: (_args, value) => [{ type: "text" as const, text: value }],
       },
       async execute(args, exec) {
-        // TODO: producer that spawns args.command (or opens args.ws_url) and
-        // exposes cancel/done/readOutput per the ctx.jobs producer contract.
-        const job = await ctx.jobs.start({
-          kind: "monitor",
+        if ((args.command === undefined) === (args.ws_url === undefined)) {
+          throw new Error("monitor requires exactly one of `command` or `ws_url`");
+        }
+
+        // Events are delivered by waking the owner, so a monitor without one has
+        // nobody to notify. Refuse rather than start an unobservable watch.
+        const owner = exec.agent;
+        if (owner === undefined) {
+          throw new Error("monitor requires an owning agent");
+        }
+
+        const timeoutMs = args.persistent === true ? undefined : DEFAULT_TIMEOUT_MS;
+
+        // The job id is needed to stop a runaway monitor, but it does not exist
+        // until start() returns — and start() calls run() before returning. The
+        // auto-kill hook therefore reads it from this binding, which is assigned
+        // by the time any output could arrive.
+        let id: JobId | undefined;
+        const delivery = new EventDelivery(owner, {
           label: args.label,
-          owner: exec.agent,
-          run: () => {
-            throw new Error("not implemented: see docs/design.md");
+          onAutoKill: (reason) => {
+            if (id !== undefined) ctx.jobs.kill(id, owner, reason);
           },
         });
-        return `monitor armed: ${job.id ?? job}`;
+
+        const spec: JobStart = {
+          kind: "monitor",
+          label: args.label,
+          owner,
+          run: (): JobHooks =>
+            args.command !== undefined
+              ? startCommand({ command: args.command, delivery, timeoutMs })
+              : startWebSocket({ url: args.ws_url as string, delivery, timeoutMs }),
+        };
+
+        id = ctx.jobs.start(spec);
+        const lifetime =
+          timeoutMs === undefined ? "persistent" : `timeout ${Math.round(timeoutMs / 1000)}s`;
+        return `monitor armed: ${id} (${lifetime}). Events arrive as they occur; job_kill ${id} stops it.`;
       },
     }),
   );

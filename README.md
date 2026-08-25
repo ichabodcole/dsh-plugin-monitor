@@ -11,18 +11,23 @@ model turn per empty poll and adds up to a full interval of latency per message.
 
 ## Status
 
-Scaffold. The tool surface is sketched in `src/index.ts`; the producer and (crucially) the
-wake-on-output delivery path are not implemented. See [`docs/design.md`](./docs/design.md) for
-where this sits relative to what dsh already ships.
+Implemented, not yet exercised against a live dsh profile. The tool, both producers (command and
+WebSocket), batching, rate limiting, the timeout/persistent lifecycle, and the waking delivery
+path are all in place and unit-tested. What remains is the acceptance run described in
+[`docs/design.md`](./docs/design.md): arming a monitor from a real dsh session and confirming
+admission, wake-on-event, and `job_kill` end to end.
 
 ## What dsh already has, and what this adds
 
 The dsh background-job runtime (`ctx.jobs`) already owns job ids, cancellation, incremental
 reads (`readOutput()` / `job_output`), and **wake-on-completion** for an idle owner. Separately,
-`agent.inject()` appends context to the next model request — explicitly *not* a wake-up.
+`agent.inject()` appends context to the next model request — explicitly _not_ a wake-up.
 
-This plugin's premise: extend that bounded wake policy from completion-only to **per-output
-event**, with the operational details that make it survivable:
+This plugin extends that from completion-only to **per-output event**. Delivery is
+`agent.send(event, 'next-step', true)` — the runtime's waking send, which folds an event into
+ongoing work and opens a turn when the owner is idle. The registry has no per-output
+notification and needs none: the producer owns the stream in-process. Around that sit the
+operational details that make it survivable:
 
 - line/frame granularity — each output line is one event
 - short-window batching (~200ms) so multi-line bursts arrive as one notification
@@ -51,7 +56,12 @@ dsh plugin --profile dev add /path/to/dsh-plugin-monitor
 
 ## Layout
 
-- `src/index.ts` — plugin entry (`name`, `inject`, `apply`); registers the `monitor` tool
+- `src/index.ts` — plugin entry (`name`, `inject`, `apply`); registers the `monitor` tool and
+  the system-prompt section that tells the model events arrive unprompted
+- `src/events.ts` — batching, rate limiting, and waking delivery to the owning agent
+- `src/command.ts` — shell-command producer (own process group, so cancel kills pipelines)
+- `src/websocket.ts` — WebSocket producer (one event per text frame)
+- `src/lines.ts` — line splitting across chunk boundaries
 - `cordis.patch.yml` — configuration layer applied when the bundle is added to a profile
 - `docs/design.md` — design notes and open questions
 
