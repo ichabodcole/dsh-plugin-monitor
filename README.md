@@ -21,7 +21,7 @@ Working, and verified end to end against a real dsh profile. Both producers are 
 - **websocket** — one event per text frame, multi-line frames kept intact, binary frames
   reported with their size, close codes and timeouts surfaced as job outcomes
 
-74 unit tests, CI on Linux and macOS. The acceptance runs are recorded in
+74 unit tests, gated in CI on Linux and locally on macOS. The acceptance runs are recorded in
 [`docs/design.md`](./docs/design.md).
 
 ## What dsh already has, and what this adds
