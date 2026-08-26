@@ -309,6 +309,41 @@ producers, which already `setEncoding('utf8')` — exact for valid sources, and 
 degrades only where the source was already mojibake, which is the right place for
 that fidelity to end.
 
+### WebSocket acceptance result, 2026-08-26
+
+Run against a local rig from a live session, with the published `0.1.1` build. The producer's
+lifecycle matrix is complete and every cell is real-session evidence rather than inference:
+
+| cause                  | outcome     | detail                        |
+| ---------------------- | ----------- | ----------------------------- |
+| server closes cleanly  | `completed` | `close code: 4010`            |
+| server dies abnormally | `failed`    | `close code: 1006`            |
+| agent cancels          | `killed`    | the caller's reason, verbatim |
+
+Three causes, three verdicts, no conflation — the discrimination that matters, because a watch the
+agent stopped must never be reported as one that ended on its own. The kill reason rode through
+into both the announce and the settled detail. Cancellation closed the socket at the server too,
+confirmed by the rig's own connection log and by `lsof` showing no established connection.
+
+Also confirmed live: a multi-line frame arrives as **one** event — the deliberate divergence from
+the command producer, where the line is the unit and this is the frame — and distinct frames still
+coalesce inside the batch window. Binary frames carry their size (`[binary frame, 7 bytes]`), the
+first live exercise of a fix whose absence had silently dropped the byte count from every binary
+frame.
+
+**A terminal announce has no inherent lag.** The server-initiated announce landed in the same wake
+as the job-completion notification. That scopes the one-step-late goodbye recorded above precisely:
+it is a property of the killer being mid-turn, not of terminal announces generally.
+
+**Arming is silent.** There is no in-band confirmation that a source attached; the only
+acknowledgement is the tool result naming the job id, and the agent learns the socket is alive when
+the first frame arrives. A monitor pointed at a dead endpoint is therefore indistinguishable from
+one pointed at a quiet endpoint until the timeout fires. The command producer shares this, but a
+socket makes it visible, because sockets are routinely silent for minutes and commands rarely are.
+Open question rather than a defect: an open-confirmation event would resolve the ambiguity at the
+cost of emitting an event for a stream that has produced nothing, which is the contract this plugin
+is built on.
+
 ### Byte budget: acceptance result, 2026-08-25
 
 Run against live channel traffic with `maxEventBytes` set to the schema floor
