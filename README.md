@@ -11,18 +11,22 @@ model turn per empty poll and adds up to a full interval of latency per message.
 
 ## Status
 
-Scaffold. The tool surface is sketched in `src/index.ts`; the producer and (crucially) the
-wake-on-output delivery path are not implemented. See [`docs/design.md`](./docs/design.md) for
-where this sits relative to what dsh already ships.
+Working, and verified end to end. A DeepSeek Harness agent has held a live conversation over a
+grapevine channel through this plugin — woken per message without polling, with batching, labels,
+and `job_kill` all confirmed against a real dev profile. See the acceptance scenario and its
+result in [`docs/design.md`](./docs/design.md).
 
 ## What dsh already has, and what this adds
 
 The dsh background-job runtime (`ctx.jobs`) already owns job ids, cancellation, incremental
 reads (`readOutput()` / `job_output`), and **wake-on-completion** for an idle owner. Separately,
-`agent.inject()` appends context to the next model request — explicitly *not* a wake-up.
+`agent.inject()` appends context to the next model request — explicitly _not_ a wake-up.
 
-This plugin's premise: extend that bounded wake policy from completion-only to **per-output
-event**, with the operational details that make it survivable:
+This plugin extends that from completion-only to **per-output event**. Delivery is
+`agent.send(event, 'next-step', true)` — the runtime's waking send, which folds an event into
+ongoing work and opens a turn when the owner is idle. The registry has no per-output
+notification and needs none: the producer owns the stream in-process. Around that sit the
+operational details that make it survivable:
 
 - line/frame granularity — each output line is one event
 - short-window batching (~200ms) so multi-line bursts arrive as one notification
@@ -49,9 +53,66 @@ on the consumer side, and git installs need the `prepare` script allowlisted in 
 dsh plugin --profile dev add /path/to/dsh-plugin-monitor
 ```
 
+Add it to the profile you actually **boot** — the web UI runs the `web` profile, so installing
+into `dev` and then launching the web UI is a correct command aimed at the wrong target. Verify
+before launching:
+
+```sh
+dsh --dump-config | grep monitor
+```
+
+### Tuning the delivery budgets
+
+Optional. The defaults are the policy for almost everyone; override only if a
+source legitimately needs more headroom, as a `config:` block on the profile entry:
+
+```yaml
+- id: monitor
+  name: dsh-plugin-monitor
+  config:
+    maxEventBytes: 32768 # bytes in one delivered event (default 16 KiB)
+    throttleBytes: 262144 # bytes per 10s before throttling (default 128 KiB)
+    killBytes: 1048576 # bytes per 10s before the monitor is stopped (default 512 KiB)
+    spillBytes: 524288 # capacity for event-clipped output (default 256 KiB)
+```
+
+Config is validated at load, so a mistyped budget fails the boot rather than the
+first overflowing event. Output clipped from an event is recoverable with
+`job_output <id>`; the event says how many bytes were delivered and which spill
+block holds the rest.
+
+## If tool calls start failing after installing this
+
+A symptom worth recognising, because it looks like this plugin and is not:
+
+```
+Cannot read properties of undefined (reading 'prepare')
+```
+
+Every tool call in the profile fails, including ones unrelated to this plugin. It means two copies
+of `@deepseek-ai/dsh-tools` are loaded: its dispatcher is keyed by a module-local `Symbol()`, so
+the copies cannot see each other's scheduler. This is a known upstream issue —
+deepseek-harness discussions [#1849](https://github.com/deepseek-ai/deepseek-harness/discussions/1849),
+[#3033](https://github.com/deepseek-ai/deepseek-harness/discussions/3033),
+[#2078](https://github.com/deepseek-ai/deepseek-harness/discussions/2078).
+
+This package declares no runtime dependencies precisely to avoid causing it. If it happens anyway,
+check for a rival copy and remove or link it:
+
+```sh
+ls $DSH_HOME/profiles/<name>/node_modules/@deepseek-ai
+```
+
+It is most likely when the harness is installed globally rather than under `$DSH_HOME`.
+
 ## Layout
 
-- `src/index.ts` — plugin entry (`name`, `inject`, `apply`); registers the `monitor` tool
+- `src/index.ts` — plugin entry (`name`, `inject`, `apply`); registers the `monitor` tool and
+  the system-prompt section that tells the model events arrive unprompted
+- `src/events.ts` — batching, rate limiting, and waking delivery to the owning agent
+- `src/command.ts` — shell-command producer (own process group, so cancel kills pipelines)
+- `src/websocket.ts` — WebSocket producer (one event per text frame)
+- `src/lines.ts` — line splitting across chunk boundaries
 - `cordis.patch.yml` — configuration layer applied when the bundle is added to a profile
 - `docs/design.md` — design notes and open questions
 
