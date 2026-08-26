@@ -5,16 +5,24 @@ watch — a shell command or a WebSocket — and every stdout line (or text fram
 the owning agent session as an asynchronous event. The agent keeps working or goes idle;
 inference happens only when something actually arrives.
 
-Modeled on Claude Code's `Monitor` tool. The motivating use case is real-time agent-to-agent
-messaging (e.g. Grapevine channels), where the alternative — a timed self-wakeup loop — costs a
-model turn per empty poll and adds up to a full interval of latency per message.
+Modeled on Claude Code's `Monitor` tool. It covers the cases where an agent needs to react to
+something as it happens rather than at the end: a dev server or test watcher reporting as it
+recompiles, a log or queue the agent should respond to mid-task, a long build whose failures
+should interrupt rather than wait, a socket feeding it messages. Without it the options are to
+block on a command until it exits, or to poll on a timer — which spends a model turn on every
+empty check and delays each event by up to a full interval.
 
 ## Status
 
-Working, and verified end to end. A DeepSeek Harness agent has held a live conversation over a
-grapevine channel through this plugin — woken per message without polling, with batching, labels,
-and `job_kill` all confirmed against a real dev profile. See the acceptance scenario and its
-result in [`docs/design.md`](./docs/design.md).
+Working, and verified end to end against a real dsh profile. Both producers are covered:
+
+- **command** — per-line delivery, batching, labels, rate limiting and auto-kill, `job_kill`,
+  and recovery of clipped output via `job_output`
+- **websocket** — one event per text frame, multi-line frames kept intact, binary frames
+  reported with their size, close codes and timeouts surfaced as job outcomes
+
+74 unit tests, gated in CI on Linux and locally on macOS. The acceptance runs are recorded in
+[`docs/design.md`](./docs/design.md).
 
 ## What dsh already has, and what this adds
 
@@ -81,29 +89,23 @@ first overflowing event. Output clipped from an event is recoverable with
 `job_output <id>`; the event says how many bytes were delivered and which spill
 block holds the rest.
 
-## If tool calls start failing after installing this
-
-A symptom worth recognising, because it looks like this plugin and is not:
+## If tool calls start failing after installing a plugin
 
 ```
 Cannot read properties of undefined (reading 'prepare')
 ```
 
-Every tool call in the profile fails, including ones unrelated to this plugin. It means two copies
-of `@deepseek-ai/dsh-tools` are loaded: its dispatcher is keyed by a module-local `Symbol()`, so
-the copies cannot see each other's scheduler. This is a known upstream issue —
-deepseek-harness discussions [#1849](https://github.com/deepseek-ai/deepseek-harness/discussions/1849),
-[#3033](https://github.com/deepseek-ai/deepseek-harness/discussions/3033),
-[#2078](https://github.com/deepseek-ai/deepseek-harness/discussions/2078).
-
-This package declares no runtime dependencies precisely to avoid causing it. If it happens anyway,
-check for a rival copy and remove or link it:
+Every tool call in the profile fails, including ones unrelated to the plugin you just added. It
+means two copies of `@deepseek-ai/dsh-tools` are loaded: its dispatcher is keyed by a module-local
+`Symbol()`, so the copies cannot see each other's scheduler. It is a dsh packaging issue rather
+than a plugin bug — see deepseek-harness discussion
+[#1849](https://github.com/deepseek-ai/deepseek-harness/discussions/1849). This package declares
+the harness packages as peers and ships no runtime dependencies, so it should not introduce a
+second copy; to find one that did:
 
 ```sh
 ls $DSH_HOME/profiles/<name>/node_modules/@deepseek-ai
 ```
-
-It is most likely when the harness is installed globally rather than under `$DSH_HOME`.
 
 ## Layout
 
