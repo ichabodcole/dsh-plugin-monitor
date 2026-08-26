@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-monitor",
-  "version": "0.1.0",
-  "description": "Event monitor for DeepSeek Harness \u2014 background processes and WebSocket streams whose output lines wake the agent as asynchronous events.",
+  "version": "0.1.1",
+  "description": "Event monitor for DeepSeek Harness — background processes and WebSocket streams whose output lines wake the agent as asynchronous events.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
