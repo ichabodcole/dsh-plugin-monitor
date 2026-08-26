@@ -61,10 +61,19 @@ Recorded where they were learned, not restated:
   tag is not only a dependency problem: `dsh plugin add @deepseek-ai/dsh-web-app` resolves
   `0.0.1-rc.1` and fails on a 404 from a transitive package that no longer exists. Add
   `@0.1.1-rc.2` and it installs.
-- **`dsh plugin add` registers the bundle only if its pnpm step exits cleanly.** An unrelated
-  warning — an ignored build script was enough — leaves the package in `dependencies` with nothing
-  added to `dsh.profile.bundles`, so it is installed and silently never loads. Check
-  `--dump-config` rather than trusting the install.
+- **Declare host packages as `peerDependencies`, never `dependencies`.** A profile installs with
+  pnpm under `nodeLinker: hoisted`, so a runtime dependency is hoisted into the profile's own
+  `node_modules` — ahead of the host on the resolution path for _everything in that profile_. The
+  host then resolves our copy of `dsh-tools` instead of its own, and because
+  `TOOL_RUNTIME_SCHEDULER` is a module-local `Symbol()` rather than `Symbol.for()`, the two copies
+  can never see each other's scheduler. Every tool dispatch in the profile dies with
+  `Cannot read properties of undefined (reading 'prepare')` — including tools that have nothing to
+  do with this plugin. A link install hides this completely, because a link materialises nothing
+  in the profile.
+- **Add a bundle to `dsh.profile.bundles`; do not `dsh plugin add` it.** `plugin add` installs into
+  `dependencies`, which for a bundle like `@deepseek-ai/dsh-web-app` pulls a second copy of the
+  whole harness into the profile — the same shadowing failure at ~90-package scale. Bundles
+  resolve from the shared tree. Check `--dump-config` rather than trusting the install.
 - **Runtime imports must be declared.** Value imports resolve transitively on this machine and
   fail on a consumer's strict tree. `npm pack` and install the tarball into an empty directory
   before believing otherwise.
