@@ -3,6 +3,23 @@ import { DEFAULT_SPILL_BYTES } from "./command.js";
 import type { EventDelivery } from "./events.js";
 import { SpillBuffer } from "./spill.js";
 
+/**
+ * Byte length of one binary frame, whichever representation the runtime used.
+ *
+ * Runtimes deliver binary frames as a Buffer or typed array far more often than
+ * as a bare ArrayBuffer, so checking only for ArrayBuffer silently drops the
+ * size from every placeholder it was meant to describe.
+ *
+ * @param data - the frame payload.
+ * @returns the size in bytes, or undefined if it cannot be determined.
+ */
+function frameSize(data: unknown): number | undefined {
+  if (data instanceof ArrayBuffer) return data.byteLength;
+  if (ArrayBuffer.isView(data)) return data.byteLength;
+  if (typeof Blob !== "undefined" && data instanceof Blob) return data.size;
+  return undefined;
+}
+
 /** Inputs for {@link startWebSocket}. */
 export interface WebSocketOptions {
   /** URL to open. Each text frame becomes one event. */
@@ -72,7 +89,7 @@ export function startWebSocket(options: WebSocketOptions): JobHooks {
       delivery.push(event.data);
       return;
     }
-    const size = event.data instanceof ArrayBuffer ? event.data.byteLength : undefined;
+    const size = frameSize(event.data);
     delivery.push(size === undefined ? "[binary frame]" : `[binary frame, ${size} bytes]`);
   });
 
