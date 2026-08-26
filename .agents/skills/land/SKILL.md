@@ -132,7 +132,29 @@ gh pr create --base main --head develop \
 gh pr edit <number> --title "$(cat /tmp/pr-title.txt)" --body-file /tmp/pr-body.md
 ```
 
-Then stop and hand the human the link. **Do not merge.** Merging `main` is the human's call.
+Then stop. **Do not merge** — merging `main` is the human's call.
+
+## 6 · Hand over the merge command, ready to run
+
+Write a merge note with the subject on line 1, a blank line, then the body, and hand over both the
+link and the command:
+
+```bash
+gh pr merge <n> --merge \
+  --subject "$(head -1 /tmp/merge-note.md)" \
+  --body-file <(tail -n +3 /tmp/merge-note.md)
+```
+
+The subject must be a Conventional Commit. **Merge or rebase, never squash** — a squash resolves
+its headline to the PR title, collapsing the branch's commits and the version signal in them.
+
+> **⛔ The body is the half that gets skipped, and the half that survives.** GitHub pre-fills the
+> subject as `Merge pull request #NN from …` and the body as the PR's **title**. The PR
+> description never enters git — it lives only in GitHub's database, so `git log`, a fresh clone
+> and `git bisect` never see it.
+
+> **⛔ Never `git merge -m "subject" -F body`.** git joins them with no blank line, so the whole
+> first paragraph becomes the subject.
 
 Merging it triggers release-please, which opens a release PR carrying the version bump and
 changelog. That PR is also the human's to merge, and publishing is manual — see
