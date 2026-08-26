@@ -81,6 +81,30 @@ first overflowing event. Output clipped from an event is recoverable with
 `job_output <id>`; the event says how many bytes were delivered and which spill
 block holds the rest.
 
+## If tool calls start failing after installing this
+
+A symptom worth recognising, because it looks like this plugin and is not:
+
+```
+Cannot read properties of undefined (reading 'prepare')
+```
+
+Every tool call in the profile fails, including ones unrelated to this plugin. It means two copies
+of `@deepseek-ai/dsh-tools` are loaded: its dispatcher is keyed by a module-local `Symbol()`, so
+the copies cannot see each other's scheduler. This is a known upstream issue —
+deepseek-harness discussions [#1849](https://github.com/deepseek-ai/deepseek-harness/discussions/1849),
+[#3033](https://github.com/deepseek-ai/deepseek-harness/discussions/3033),
+[#2078](https://github.com/deepseek-ai/deepseek-harness/discussions/2078).
+
+This package declares no runtime dependencies precisely to avoid causing it. If it happens anyway,
+check for a rival copy and remove or link it:
+
+```sh
+ls $DSH_HOME/profiles/<name>/node_modules/@deepseek-ai
+```
+
+It is most likely when the harness is installed globally rather than under `$DSH_HOME`.
+
 ## Layout
 
 - `src/index.ts` — plugin entry (`name`, `inject`, `apply`); registers the `monitor` tool and

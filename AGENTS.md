@@ -61,7 +61,14 @@ Recorded where they were learned, not restated:
   tag is not only a dependency problem: `dsh plugin add @deepseek-ai/dsh-web-app` resolves
   `0.0.1-rc.1` and fails on a 404 from a transitive package that no longer exists. Add
   `@0.1.1-rc.2` and it installs.
-- **Declare host packages as `peerDependencies`, never `dependencies`.** A profile installs with
+- **Declare host packages as `peerDependencies`, never `dependencies`** — necessary, but not on its
+  own sufficient. This is a known upstream bug, reported repeatedly since at least `0.1.0-rc.6` and
+  unfixed: deepseek-harness discussions #572, #1486, #1849, #2078, #3033. A peer can duplicate too
+  when the host is installed somewhere off the profile's resolution path — a global
+  `npm install -g @deepseek-ai/dsh` is the reported case. Under `$DSH_HOME/profiles/node_modules`,
+  where the host sits on the profile's path, pnpm treats the peer as satisfied and materialises
+  nothing. Verify with `ls $DSH_HOME/profiles/<name>/node_modules/@deepseek-ai` — anything there is
+  a rival copy. A profile installs with
   pnpm under `nodeLinker: hoisted`, so a runtime dependency is hoisted into the profile's own
   `node_modules` — ahead of the host on the resolution path for _everything in that profile_. The
   host then resolves our copy of `dsh-tools` instead of its own, and because
