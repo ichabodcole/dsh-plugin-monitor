@@ -57,6 +57,14 @@ Recorded where they were learned, not restated:
   [`docs/design.md` § Dependencies](docs/design.md).
 - **Install into the profile you boot**, and rebuild `dist/` first — profiles install this repo as
   a link, so a consumer runs whatever `dist/` holds. See [`README.md`](README.md).
+- **Pin the version when installing any `@deepseek-ai` package into a profile.** The stale `latest`
+  tag is not only a dependency problem: `dsh plugin add @deepseek-ai/dsh-web-app` resolves
+  `0.0.1-rc.1` and fails on a 404 from a transitive package that no longer exists. Add
+  `@0.1.1-rc.2` and it installs.
+- **`dsh plugin add` registers the bundle only if its pnpm step exits cleanly.** An unrelated
+  warning — an ignored build script was enough — leaves the package in `dependencies` with nothing
+  added to `dsh.profile.bundles`, so it is installed and silently never loads. Check
+  `--dump-config` rather than trusting the install.
 - **Runtime imports must be declared.** Value imports resolve transitively on this machine and
   fail on a consumer's strict tree. `npm pack` and install the tarball into an empty directory
   before believing otherwise.
